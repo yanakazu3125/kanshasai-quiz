@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 // 問題のスキーマを定義
 const questionSchema = new mongoose.Schema({
   text: { type: String, required: true }, // 問題文
+  introImageUrl: { type: String }, // 問題文の前に表示する画像（任意）
   options: [
     {
       id: { type: String, required: true }, // A / B / C / D

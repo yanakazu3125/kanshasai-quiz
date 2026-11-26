@@ -137,13 +137,34 @@ const ruleScreen = document.getElementById("rule-screen");
 const ruleVideo = document.getElementById("rule-video");
 const ruleNextBtn = document.getElementById("rule-next-btn");
 
-// 問題タイトル画面（03）
-const qtitleScreen = document.getElementById("qtitle-screen");
-const qtitleJingle = document.getElementById("qtitle-jingle");
-const qtitleNextBtn = document.getElementById("qtitle-next-btn");
-
 // 問題文と選択肢を表示する時の効果音（04）
 const questionRevealSe = document.getElementById("question-reveal-se");
+
+// 問題文の前に出す画像
+const questionIntro = document.getElementById("question-intro");
+const questionIntroImage = document.getElementById("question-intro-image");
+
+// 問題文の前の画像を出す（url が空なら何もしない）。出したら true
+function showQuestionIntro(url) {
+  if (!questionIntro || !url) return false;
+  questionIntroImage.src = url;
+  questionIntro.hidden = false;
+  // 登場アニメを再生し直す
+  questionIntro.classList.remove("is-showing");
+  void questionIntro.offsetWidth;
+  questionIntro.classList.add("is-showing");
+  // 問題文を出す時と同じ出題の効果音
+  playQuestionRevealSe();
+  return true;
+}
+
+// 問題文の前の画像を閉じる。閉じたら true
+function hideQuestionIntro() {
+  if (!questionIntro || questionIntro.hidden) return false;
+  questionIntro.hidden = true;
+  questionIntroImage.removeAttribute("src");
+  return true;
+}
 
 // カウントダウン中のBGM／時間切れのドラ／正解発表のピンポン
 const questionBgm = document.getElementById("question-bgm");
@@ -158,7 +179,7 @@ let quizPhase = "waiting";
 let timerStarted = false; // 現在の問題でタイマー（Enter手動開始）を開始済みか
 let currentQuestionHasVideo = false; // 現在の問題が動画問題か（動画はタイマー無し）
 let latestQuizStatus = null; // 最新のquizStatus（次の問題/最終問題の判定に使用）
-let pendingQuizStart = false; // 問題タイトル画面から開始し、最初の問題の受信待ちか
+let pendingQuizStart = false; // ルール動画の「次へ」で開始し、最初の問題の受信待ちか
 let suppressAnswerSe = false; // 再読み込み復帰直後は正解発表の効果音を鳴らさない
 
 // クイズ開始前画面の初期化
@@ -192,18 +213,10 @@ function initializePreQuizScreen(joinUrl) {
     });
   }
 
-  // ルール動画の「次へ」ボタン → 問題タイトル画面へ
+  // ルール動画の「次へ」ボタン → クイズを開始し、最初の問題が届いたらクイズ本編へ
+  // （空の「問題が表示されます」画面を挟まないため、ルール動画は question 受信まで出しておく）
   if (ruleNextBtn) {
     ruleNextBtn.addEventListener("click", () => {
-      hideRuleScreen();
-      showQtitleScreen();
-    });
-  }
-
-  // 問題タイトル画面の「次へ」ボタン → クイズを開始し、最初の問題が届いたらクイズ本編へ
-  // （空の「問題が表示されます」画面を挟まないため、切替は question 受信時に行う）
-  if (qtitleNextBtn) {
-    qtitleNextBtn.addEventListener("click", () => {
       if (latestQuizStatus && latestQuizStatus.isActive) {
         // 前回のクイズが途中のまま（リハーサルの残り・表示画面の再読み込みなど）
         const restart = confirm(
@@ -224,7 +237,7 @@ function initializePreQuizScreen(joinUrl) {
         socket.emit("hostCommand", { type: "startQuiz" });
         return;
       }
-      hideQtitleScreen();
+      hideRuleScreen();
       showQuizScreen();
     });
   }
@@ -292,32 +305,6 @@ function hideRuleScreen() {
   }
   if (ruleScreen) {
     ruleScreen.classList.add("hidden");
-  }
-}
-
-// 問題タイトル画面（03）を表示してジングルを再生
-function showQtitleScreen() {
-  if (qtitleScreen) {
-    qtitleScreen.classList.remove("hidden");
-  }
-  if (qtitleJingle) {
-    qtitleJingle.currentTime = 0;
-    qtitleJingle.volume = 0.8;
-    const p = qtitleJingle.play();
-    if (p && p.catch) {
-      p.catch((e) => console.warn("ジングルの再生に失敗:", e));
-    }
-  }
-}
-
-// 問題タイトル画面を隠す
-function hideQtitleScreen() {
-  if (qtitleJingle) {
-    qtitleJingle.pause();
-    qtitleJingle.currentTime = 0;
-  }
-  if (qtitleScreen) {
-    qtitleScreen.classList.add("hidden");
   }
 }
 
@@ -410,6 +397,8 @@ function handleQuizEnter() {
   }
 
   // 2) 出題中：まず問題文だけを表示（効果音付き）。参加者のスマホにも問題文を出す
+  //    問題文の前の画像が出ている時は、画像を閉じて問題文を出す
+  hideQuestionIntro();
   if (revealQuestionText()) {
     playQuestionRevealSe();
     socket.emit("hostCommand", { type: "revealQuestionText" });
@@ -549,10 +538,10 @@ function setupSocketHandlers() {
 
   // サーバーから問題データが送られてきた時
   socket.on("question", (questionData) => {
-    // 問題タイトル画面から開始した場合は、問題が揃ってからクイズ画面に切り替える
+    // ルール動画から開始した場合は、問題が揃ってからクイズ画面に切り替える
     if (pendingQuizStart) {
       pendingQuizStart = false;
-      hideQtitleScreen();
+      hideRuleScreen();
       showQuizScreen();
     }
     currentQuestionId = questionData.id;
@@ -597,6 +586,10 @@ function setupSocketHandlers() {
       showResultsBtnDisplay.style.display = "none";
       console.log("[question] 動画がないため、カウントダウンを表示（Enterで開始）");
     }
+
+    // 問題文の前の画像（画像がある問題だけ。途中から再開した時は出さない）
+    hideQuestionIntro();
+    if (!questionData.resume) showQuestionIntro(questionData.introImageUrl);
 
     // 進行中の問題から再開した場合は、進んでいた所まで表示済みにする
     if (questionData.resume) {
@@ -727,6 +720,8 @@ function setupSocketHandlers() {
     containerElement.classList.add("quiz-ended-layout");
     quizEndMessageArea.style.display = "flex";
     
+    hideQuestionIntro();
+
     // カウントダウン中のBGMを止めて、ランキングのBGMを流す（ループ）
     stopQuestionBgm();
     playSe(rankingBgm, 0.8);
@@ -757,6 +752,7 @@ function setupSocketHandlers() {
 
     // 動画画面に戻る
     resetToPreQuizScreen();
+    hideQuestionIntro();
     stopQuestionBgm();
     stopRankingBgm();
 

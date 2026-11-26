@@ -60,6 +60,7 @@ const optionCElement = document.getElementById("optionC");
 const optionDElement = document.getElementById("optionD");
 const correctOptionElement = document.getElementById("correctOption");
 const questionListElement = document.getElementById("question-list");
+const introImageUrlEl = document.getElementById("introImageUrl"); // 問題文の前に出す画像
 const optionAImageUrlEl = document.getElementById("optionAImageUrl");
 const optionBImageUrlEl = document.getElementById("optionBImageUrl");
 const optionCImageUrlEl = document.getElementById("optionCImageUrl");
@@ -69,6 +70,7 @@ const optionBVideoUrlEl = document.getElementById("optionBVideoUrl");
 const optionCVideoUrlEl = document.getElementById("optionCVideoUrl");
 const optionDVideoUrlEl = document.getElementById("optionDVideoUrl");
 
+uploadImageAndSetUrl(document.getElementById("introImageFile"), introImageUrlEl);
 uploadImageAndSetUrl(
   document.getElementById("optionAImageFile"),
   document.getElementById("optionAImageUrl")
@@ -234,6 +236,7 @@ function setupEventListeners() {
 
     const body = {
       text: questionTextElement.value,
+      introImageUrl: introImageUrlEl.value.trim(),
       correctOptionId: correctOptionElement.value.toUpperCase(),
       options: [
         {
@@ -380,7 +383,7 @@ function renderQuestions(questions) {
     const item = document.createElement("div");
     item.classList.add("question-item");
     item.innerHTML = `
-            <span>${index + 1}. ${q.text} (正解: ${q.correctOptionId})</span>
+            <span>${index + 1}. ${q.text} (正解: ${q.correctOptionId})${q.introImageUrl ? "［前に画像あり］" : ""}</span>
             <div>
                 <button data-id="${q._id}" class="edit-btn">編集</button>
                 <button data-id="${q._id}" class="delete-btn">削除</button>
@@ -464,6 +467,7 @@ async function startEdit(id) {
 
   // フォームに流し込み
   questionTextElement.value = q.text || "";
+  introImageUrlEl.value = q.introImageUrl || "";
   
   // 選択肢データを取得
   const optA = q.options?.find((o) => o.id === "A");

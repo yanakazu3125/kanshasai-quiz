@@ -63,13 +63,6 @@
       <button id="rule-next-btn" class="rule-skip-btn">次へ</button>
     </div>
 
-    <!-- 問題タイトル画面（03：画像＋ジングル） -->
-    <div id="qtitle-screen" class="qtitle-screen hidden">
-      <audio id="qtitle-jingle" src="/title/qtitle-jingle.mp3" loop></audio>
-      <img id="qtitle-image" class="qtitle-image" src="/title/qtitle-super.png" alt="第1問" />
-      <button id="qtitle-next-btn" class="qtitle-next-btn">次へ</button>
-    </div>
-
     <!-- 既存のQRコードバッジ（クイズ中は非表示） -->
     <div id="join-qr-badge" class="join-qr-badge" style="display: none;">
       <div class="join-qr-title">参加者はこちら</div>
@@ -83,6 +76,10 @@
       </div>
     </div>
     <div class="container" id="quiz-container" style="display: none;">
+      <!-- 問題文の前に出す画像（管理画面で設定した問題だけ。Enterで閉じて問題文へ） -->
+      <div id="question-intro" class="question-intro" hidden>
+        <img id="question-intro-image" class="question-intro-image" alt="" />
+      </div>
       <!-- 問題文と選択肢を表示する時の効果音（04） -->
       <audio id="question-reveal-se" src="/title/question-syutudai.mp3" preload="auto"></audio>
       <!-- カウントダウン中のBGM／時間切れのドラ／正解発表のピンポン -->

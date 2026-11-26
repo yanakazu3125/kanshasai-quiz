@@ -382,6 +382,15 @@
             />
           </div>
           <div class="form-group">
+            <label for="introImageUrl">問題文の前に出す画像（任意）:</label>
+            <p style="margin: 2px 0 6px; font-size: 0.85em; color: #bbb;">
+              設定すると、問題に切り替わった時にまず画像を大きく表示し、次のEnterで問題文を出します。空欄なら画像は出しません。
+            </p>
+            <input id="introImageUrl" type="text" placeholder="https://..." />
+            <label>画像ファイル:</label>
+            <input id="introImageFile" type="file" accept="image/*" />
+          </div>
+          <div class="form-group">
             <label for="optionA">選択肢 A:</label>
             <input type="text" id="optionA" placeholder="選択肢 A" required />
             <label>選択肢A 画像URL:</label>

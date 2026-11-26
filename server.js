@@ -1329,6 +1329,7 @@ io.on("connection", async (socket) => {
                       id: roomState.currentQuestionData._id.toString(),
                       text: roomState.currentQuestionData.text,
                       options: roomState.currentQuestionData.options,
+                      introImageUrl: roomState.currentQuestionData.introImageUrl || "",
                 newScore: 0,
               });
               console.log(
@@ -1339,6 +1340,7 @@ io.on("connection", async (socket) => {
                       id: roomState.currentQuestionData._id.toString(),
                       text: roomState.currentQuestionData.text,
                       options: roomState.currentQuestionData.options,
+                      introImageUrl: roomState.currentQuestionData.introImageUrl || "",
               });
               console.log(
                       `[${roomId}] [startQuiz] 管理/コントローラー画面 ${s.id} に最初の問題を送信。`
@@ -1365,6 +1367,7 @@ io.on("connection", async (socket) => {
             id: roomState.currentQuestionData._id.toString(),
             text: roomState.currentQuestionData.text,
             options: roomState.currentQuestionData.options,
+            introImageUrl: roomState.currentQuestionData.introImageUrl || "",
             resume: {
               textRevealed: roomState.questionTextRevealed,
               timerStarted:
@@ -1445,6 +1448,7 @@ io.on("connection", async (socket) => {
                         id: roomState.currentQuestionData._id,
                         text: roomState.currentQuestionData.text,
                         options: roomState.currentQuestionData.options,
+                        introImageUrl: roomState.currentQuestionData.introImageUrl || "",
                     newScore: participantUser ? participantUser.score : 0,
                   });
                   console.log(
@@ -1459,6 +1463,7 @@ io.on("connection", async (socket) => {
                         id: roomState.currentQuestionData._id.toString(),
                         text: roomState.currentQuestionData.text,
                         options: roomState.currentQuestionData.options,
+                        introImageUrl: roomState.currentQuestionData.introImageUrl || "",
                   });
                   console.log(
                         `[${roomId}] [nextQuestion] 管理/コントローラー画面 ${s.id} に問題を送信。`
@@ -1714,6 +1719,7 @@ io.on("connection", async (socket) => {
       id: roomState.currentQuestionData._id.toString(),
       text: roomState.currentQuestionData.text,
       options: roomState.currentQuestionData.options,
+      introImageUrl: roomState.currentQuestionData.introImageUrl || "",
       newScore: currentUser ? currentUser.score : 0,
       reveal: {
         text: roomState.questionTextRevealed || optionsShown,
