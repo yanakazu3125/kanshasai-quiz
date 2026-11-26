@@ -929,78 +929,44 @@ async function updateScoresForCurrentQuestion(roomId) {
     return;
   }
   const prevQuestionId = roomState.currentQuestionData._id;
-  console.log(`[${roomId}] [updateScores] スコア更新処理開始: 問題ID ${prevQuestionId}`);
-
-  console.log(
-    `[${roomId}] [updateScores] 回答済みユーザーIDs: ${Array.from(
-      roomState.currentQuestionResults.answeredUserIds
-    ).join(", ")}`
-  );
-
+  const answeredIds = [];
   for (const userId of roomState.currentQuestionResults.answeredUserIds) {
-    let objectUserId;
     try {
-      objectUserId = new mongoose.Types.ObjectId(userId);
+      answeredIds.push(new mongoose.Types.ObjectId(userId));
     } catch (e) {
-      console.error(
-        `[${roomId}] [updateScores] 無効なUserID形式を検出しました: ${userId}. エラー: ${e.message}`
-      );
-      continue;
-    }
-
-    console.log(`[${roomId}] [updateScores] ユーザー ${userId} の回答をチェック中...`);
-
-    try {
-      const latestAnswer = await Answer.findOne({
-        userId: objectUserId,
-        questionId: prevQuestionId,
-        isCorrect: true,
-        roomId: roomId,
-      }).sort({ timestamp: -1 });
-
-      if (latestAnswer) {
-        console.log(
-          `[${roomId}] [updateScores] ユーザー ${userId} の正解回答が見つかりました。`
-        );
-
-        const user = await User.findOne({ _id: objectUserId, roomId: roomId });
-        if (
-          user &&
-          user.scoreHistory &&
-          user.scoreHistory.includes(prevQuestionId.toString())
-        ) {
-          console.log(
-            `[${roomId}] [updateScores] ユーザー ${userId} はこの問題のスコアを既に更新済みです。スキップ。`
-          );
-          continue;
-        }
-
-        const updatedUser = await User.findOneAndUpdate(
-          { _id: objectUserId, roomId: roomId },
-          {
-            $inc: { score: 1 },
-            $push: { scoreHistory: prevQuestionId.toString() },
-          },
-          { new: true }
-        );
-        if (updatedUser) {
-        console.log(
-            `[${roomId}] [updateScores] ユーザー ${userId} のスコアを更新しました。新しいスコア: ${updatedUser.score}`
-        );
-        }
-      } else {
-        console.log(
-          `[${roomId}] [updateScores] ユーザー ${userId} は前の問題 (${prevQuestionId}) に正解していません。または回答が見つかりません。`
-        );
-      }
-    } catch (error) {
-      console.error(
-        `[${roomId}] [updateScores] ユーザー ${userId} の回答検索またはスコア更新中に予期せぬエラー:`,
-        error
-      );
+      console.error(`[${roomId}] [updateScores] 無効なUserID形式を検出しました: ${userId}`);
     }
   }
-  console.log(`[${roomId}] [updateScores] スコア更新処理完了。`);
+  if (answeredIds.length === 0) return;
+
+  try {
+    // この問題に正解した参加者をまとめて取得
+    const correctUserIds = await Answer.distinct("userId", {
+      userId: { $in: answeredIds },
+      questionId: prevQuestionId,
+      isCorrect: true,
+      roomId: roomId,
+    });
+    if (correctUserIds.length === 0) return;
+
+    // まだこの問題で加点していない正解者だけに、まとめて1点加える（二重加点を防ぐ）
+    const result = await User.updateMany(
+      {
+        _id: { $in: correctUserIds },
+        roomId: roomId,
+        scoreHistory: { $ne: prevQuestionId.toString() },
+      },
+      {
+        $inc: { score: 1 },
+        $push: { scoreHistory: prevQuestionId.toString() },
+      }
+    );
+    console.log(
+      `[${roomId}] [updateScores] 問題 ${prevQuestionId}: 正解 ${correctUserIds.length}人、加点 ${result.modifiedCount}人`
+    );
+  } catch (error) {
+    console.error(`[${roomId}] [updateScores] スコア更新中にエラー:`, error);
+  }
 }
 
 //最終ランキングを取得する関数（ルーム対応）
@@ -1138,6 +1104,11 @@ io.on("connection", async (socket) => {
   socket.join(roomId); // Socket.IOのルーム機能を使用
   console.log(`[${roomId}] ソケット ${socket.id} が接続しました。`);
 
+  // 参加者データ（User）の作成が終わったら解決する。
+  // 作成前に届いたニックネームや回答は、これを待ってから処理する（DBが遅い時の取りこぼし防止）
+  let markUserReady;
+  const userReady = new Promise((resolve) => (markUserReady = resolve));
+
   // 運用者認証（管理画面用）
   socket.on("adminConnect", async () => {
     // セッション情報はSocket.IOから直接取得できないため、
@@ -1172,6 +1143,7 @@ io.on("connection", async (socket) => {
   socket.on("answer", async (data) => {
     const roomId = socket.roomId || "default";
     const roomState = getRoomState(roomId);
+    await userReady; // 参加者データができてから受け付ける
     
     if (
       !roomState.isQuizActive ||
@@ -1436,14 +1408,23 @@ io.on("connection", async (socket) => {
             }
 
             // ルーム内のソケットに問題を送信
+            // （参加者のスコアは1回の問い合わせでまとめて読み、全員に一斉に送る）
             const roomForQuestion = io.sockets.adapter.rooms.get(roomId);
             if (roomForQuestion) {
-              roomForQuestion.forEach(async (socketId) => {
+              const scoreByUserId = new Map(
+                (await User.find({ roomId: roomId }, { score: 1 }).lean()).map((u) => [
+                  String(u._id),
+                  u.score,
+                ])
+              );
+              roomForQuestion.forEach((socketId) => {
                 const s = io.sockets.sockets.get(socketId);
                 if (s && s.roomId === roomId) {
               try {
                 if (!s.isAdmin && !s.isController) {
-                      const participantUser = await User.findOne({ _id: s.userId, roomId: roomId });
+                      const participantScore = scoreByUserId.get(String(s.userId));
+                      const participantUser =
+                        participantScore === undefined ? null : { score: participantScore };
                   s.emit("question", {
                         id: roomState.currentQuestionData._id,
                         text: roomState.currentQuestionData.text,
@@ -1671,6 +1652,7 @@ io.on("connection", async (socket) => {
     const roomId = socket.roomId || "default";
     if (data.nickname) {
       try {
+        await userReady; // 参加者データができてから保存する
         // 既存のUserドキュメントを更新（ルームIDでフィルタ）
         await User.findOneAndUpdate(
           { _id: socket.userId, roomId: roomId },
@@ -1699,6 +1681,7 @@ io.on("connection", async (socket) => {
     console.log(`[${roomId}] 既存ユーザー接続: ${user._id}`);
   }
   socket.userId = user._id;
+  markUserReady();
   const roomState = getRoomState(roomId);
   roomState.socketAnsweredFlags.set(socket.id, false);
 
