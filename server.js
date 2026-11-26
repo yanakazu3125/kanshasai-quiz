@@ -1109,6 +1109,11 @@ io.on("connection", async (socket) => {
   let markUserReady;
   const userReady = new Promise((resolve) => (markUserReady = resolve));
 
+  // スマホが画面に戻ってきた時の通信確認（返事が来なければスマホ側でつなぎ直す）
+  socket.on("clientPing", (ack) => {
+    if (typeof ack === "function") ack();
+  });
+
   // 運用者認証（管理画面用）
   socket.on("adminConnect", async () => {
     // セッション情報はSocket.IOから直接取得できないため、
@@ -1151,7 +1156,8 @@ io.on("connection", async (socket) => {
       roomState.currentRemainingTime <= 0 ||
       !roomState.currentQuestionData ||
       roomState.currentQuestionData._id.toString() !== data.questionId ||
-      roomState.socketAnsweredFlags.get(socket.id)
+      roomState.socketAnsweredFlags.get(socket.id) ||
+      roomState.currentQuestionResults.answeredUserIds.has(String(socket.userId))
     ) {
       socket.emit("answerFeedback", {
         isCorrect: false,
@@ -1671,17 +1677,41 @@ io.on("connection", async (socket) => {
   });
 
   // --- ここからが、この接続ソケット固有の初期設定処理（ルーム対応） ---
-  // ユーザー情報をデータベースから取得または作成
-  let user = await User.findOne({ socketId: socket.id, roomId: roomId });
+  // ユーザー情報をデータベースから取得または作成。
+  // 参加者のスマホは参加者ID（participantKey）を送ってくるので、別の画面に行って
+  // 戻ってきた時などのつなぎ直しでは、同じ参加者（ニックネーム・正解数）として引き継ぐ
+  const rawKey = socket.handshake.auth?.participantKey;
+  const participantKey =
+    typeof rawKey === "string" && /^[A-Za-z0-9-]{8,64}$/.test(rawKey) ? rawKey : null;
+  let user = null;
+  let rejoined = false;
+  if (participantKey) {
+    user = await User.findOneAndUpdate(
+      { participantKey, roomId: roomId },
+      { socketId: socket.id, lastConnectedAt: new Date() },
+      { new: true }
+    );
+    rejoined = !!user;
+  }
   if (!user) {
-    user = new User({ socketId: socket.id, roomId: roomId });
+    user = await User.findOne({ socketId: socket.id, roomId: roomId });
+  }
+  if (!user) {
+    user = new User({ socketId: socket.id, roomId: roomId, participantKey: participantKey || undefined });
     await user.save();
     console.log(`[${roomId}] 新規ユーザー作成: ${user._id}`);
   } else {
-    console.log(`[${roomId}] 既存ユーザー接続: ${user._id}`);
+    console.log(`[${roomId}] ${rejoined ? "再接続（同じ参加者として引き継ぎ）" : "既存ユーザー接続"}: ${user._id}`);
   }
   socket.userId = user._id;
   markUserReady();
+
+  // 参加者のスマホに、ニックネーム登録済みかと正解数を知らせる
+  // （登録済みならニックネーム入力を飛ばしてクイズ画面に戻れる）
+  socket.emit("participantState", {
+    nickname: user.nickname && user.nickname !== "匿名参加者" ? user.nickname : null,
+    score: user.score || 0,
+  });
   const roomState = getRoomState(roomId);
   roomState.socketAnsweredFlags.set(socket.id, false);
 
@@ -1698,6 +1728,10 @@ io.on("connection", async (socket) => {
     const currentUser = await User.findOne({ _id: socket.userId, roomId: roomId });
     const optionsShown =
       roomState.optionsRevealed || roomState.answersOpen || roomState.isShowingResults;
+    const myAnswer = await Answer.findOne(
+      { userId: socket.userId, questionId: roomState.currentQuestionData._id, roomId: roomId },
+      { selectedOptionId: 1 }
+    );
     socket.emit("question", {
       id: roomState.currentQuestionData._id.toString(),
       text: roomState.currentQuestionData.text,
@@ -1708,6 +1742,8 @@ io.on("connection", async (socket) => {
         text: roomState.questionTextRevealed || optionsShown,
         options: optionsShown,
       },
+      // この問題に回答済みなら、選んだ選択肢（つなぎ直した時に「回答済み」を表示する）
+      answeredOptionId: myAnswer ? myAnswer.selectedOptionId : null,
     });
     if (optionsShown) socket.emit("countdown", roomState.currentRemainingTime);
     if (roomState.isShowingResults) {

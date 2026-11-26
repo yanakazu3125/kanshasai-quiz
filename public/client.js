@@ -103,15 +103,53 @@ async function loadLogoNames() {
     }
 }
 
+// 参加者ID（ルームごと）。スマホに保存しておき、別の画面に行って戻ってきた時や
+// ページを開き直した時に、同じ参加者（ニックネーム・正解数）として続けられるようにする
+function getParticipantKey(roomId) {
+    const storageKey = `quiz-participant-${roomId}`;
+    try {
+        const saved = localStorage.getItem(storageKey);
+        if (saved && /^[A-Za-z0-9-]{8,64}$/.test(saved)) return saved;
+    } catch (e) {
+        // 保存できない設定（プライベートブラウズ等）でも、このページを開いている間は同じIDを使う
+    }
+    const key = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    try {
+        localStorage.setItem(storageKey, key);
+    } catch (e) {}
+    return key;
+}
+
 // Socket.IO接続（ルームIDを指定）
 function connectToRoom() {
     loadLogoNames();
     socket = io({
         query: { roomId: currentRoomId },
-        auth: { roomId: currentRoomId },
+        auth: { roomId: currentRoomId, participantKey: getParticipantKey(currentRoomId) },
     });
-    
+
     setupSocketHandlers();
+    watchReturnToPage();
+}
+
+// 別のアプリから戻ってきた時、つながっているつもりで止まっていることがあるので、
+// すぐにサーバーへ確認し、返事がなければつなぎ直す
+function watchReturnToPage() {
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible' || !socket) return;
+        if (!socket.connected) {
+            socket.connect();
+            return;
+        }
+        socket.timeout(3000).emit('clientPing', (err) => {
+            if (err) {
+                socket.disconnect();
+                socket.connect();
+            }
+        });
+    });
 }
 
 // --- 回答をサーバーに送信する関数 ---
@@ -139,9 +177,22 @@ function setupSocketHandlers() {
     socket.on('connect', () => {
         statusElement.textContent = `サーバーに接続済み (ルーム: ${currentRoomId})`;
         console.log('Connected to server, roomId:', currentRoomId);
-        // 接続時にニックネームセクションを表示
-        nicknameSection.style.display = 'block';
-        if (quizSection) quizSection.style.display = 'none';
+    });
+
+    // サーバーから、この参加者の状態（ニックネーム登録済みか・正解数）が届く
+    socket.on('participantState', (state) => {
+        if (state && state.nickname) {
+            // つなぎ直し：ニックネーム入力を飛ばしてクイズ画面に戻る
+            myNickname = state.nickname;
+            nicknameSection.style.display = 'none';
+            if (quizSection) quizSection.style.display = 'block';
+            statusElement.textContent = `サーバーに接続済み (${myNickname})`;
+            myScore = state.score || 0;
+            myScoreElement.textContent = `あなたの正解数: ${myScore}`;
+        } else {
+            nicknameSection.style.display = 'block';
+            if (quizSection) quizSection.style.display = 'none';
+        }
     });
 
     //ニックネーム設定ボタンのイベントリスナー
@@ -167,12 +218,10 @@ function setupSocketHandlers() {
 
     // サーバーから切断された時のイベント
     socket.on('disconnect', () => {
-        statusElement.textContent = 'サーバーから切断されました';
         console.log('Disconnected from server');
-        questionTextElement.textContent = 'サーバーから切断されました。';
-        optionsElement.innerHTML = ''; // 選択肢をクリア
-        setFeedback('');
-        myScoreElement.textContent = 'あなたの正解数: 0';
+        statusElement.textContent = '通信が切れました。つなぎ直しています…';
+        // 回答ボタンは、つなぎ直して今の問題が届くまで押せないようにする
+        Array.from(optionsElement.children).forEach(button => button.disabled = true);
     });
 
     // サーバーからの一般的なメッセージを受信 (クイズ開始前など)
@@ -201,6 +250,13 @@ function setupSocketHandlers() {
         if (reveal.options) {
             showQuestionText(false);
             showOptions(false);
+            if (questionData.answeredOptionId) {
+                Array.from(optionsElement.children).forEach(button => {
+                    button.disabled = true;
+                    button.classList.toggle('selected', button.dataset.option === questionData.answeredOptionId);
+                });
+                setFeedback('回答済みです。', 'sent');
+            }
         } else if (reveal.text) {
             showQuestionText(false);
             setFeedback('選択肢が出るまでお待ちください');
