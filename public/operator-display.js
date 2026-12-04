@@ -442,6 +442,12 @@ function handleQuizEnter() {
 
   // 5) 結果表示中 → 「次へ」。最終問題ではサーバー側で自動的に
   //    ランキング（終了画面）が表示される。専用の終了操作は不要。
+  // 投票数を表示中 → 正解を発表（ピンポン）
+  if (quizPhase === "votes") {
+    revealCorrectAnswer(true);
+    return true;
+  }
+
   if (quizPhase === "results") {
     socket.emit("hostCommand", { type: "nextQuestion" });
     // サーバーからの応答（次の問題 or 終了）まで二重送信を防ぐ
@@ -666,24 +672,12 @@ function setupSocketHandlers() {
     }
 
     console.log("[showQuestionResults] 結果を表示します");
-    // 正解発表のピンポン（再受信・再読み込みでの復帰時は鳴らさない）
-    if (quizPhase !== "results" && !suppressAnswerSe) {
-      stopQuestionBgm();
-      playSe(answerSe);
-    }
-    quizPhase = "results";
+    stopQuestionBgm();
+    pendingCorrectOptionId = results.correctOptionId;
 
+    // 投票数を表示（正解の色分けは、次のEnterで revealCorrectAnswer が行う）
     document.querySelectorAll("#options .option").forEach((card) => {
       const id = card.dataset.id;
-
-      card.classList.remove("correct", "incorrect");
-
-      if (id === results.correctOptionId) {
-        card.classList.add("correct");
-      } else {
-        card.classList.add("incorrect");
-      }
-
       const votes =
         results.optionVotes && results.optionVotes[id]
           ? results.optionVotes[id]
@@ -697,6 +691,14 @@ function setupSocketHandlers() {
       }
       voteEl.textContent = `${votes}票`;
     });
+
+    if (quizPhase === "results" || suppressAnswerSe) {
+      // 正解発表済みの再受信や、表示画面の再読み込みで復帰した時は、正解までまとめて表示（音は鳴らさない）
+      revealCorrectAnswer(false);
+    } else {
+      // 次のEnterで正解を発表する
+      quizPhase = "votes";
+    }
 
     showResultsBtnDisplay.style.display = "none";
     nextQuestionBtnDisplay.disabled = false;
@@ -827,7 +829,7 @@ function setupSocketHandlers() {
           showResultsBtnDisplay.style.display = "inline-block";
           endQuizBtnDisplay.style.display = "inline-block";
           nextQuestionBtnDisplay.style.display = "none";
-        } else if (quizPhase === "results") {
+        } else if (quizPhase === "results" || quizPhase === "votes") {
           showResultsBtnDisplay.style.display = "none";
           nextQuestionBtnDisplay.disabled =
             status.currentQuestionIndex >= status.totalQuestions - 1;
@@ -967,6 +969,18 @@ function setupEventListeners() {
     socket.emit("hostCommand", { type: "returnToStart" });
     console.log("開始画面に戻るコマンドを送信しました。");
   };
+}
+
+// ---- 答え合わせ ----
+// 投票数を出した後、Enterで正解を発表する（withSound: ピンポンを鳴らすか）
+let pendingCorrectOptionId = null;
+function revealCorrectAnswer(withSound = true) {
+  document.querySelectorAll("#options .option").forEach((card) => {
+    card.classList.remove("correct", "incorrect");
+    card.classList.add(card.dataset.id === pendingCorrectOptionId ? "correct" : "incorrect");
+  });
+  if (withSound) playSe(answerSe);
+  quizPhase = "results";
 }
 
 // ---- 最終ランキング ----
