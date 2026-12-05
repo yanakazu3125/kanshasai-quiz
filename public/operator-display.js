@@ -757,6 +757,7 @@ function setupSocketHandlers() {
     hideQuestionIntro();
     stopQuestionBgm();
     stopRankingBgm();
+    quizPhase = "waiting"; // ランキング表示（ended）から開始前に戻す
 
     containerElement.classList.remove("quiz-ended-layout");
     quizEndMessageArea.style.display = "none";
@@ -794,10 +795,12 @@ function setupSocketHandlers() {
     latestQuizStatus = status;
 
     if (status.isActive) {
+      // 投票数の表示中（votes）・正解発表後（results）は、状態の知らせで段階を戻さない
+      const showingResults = quizPhase === "results" || quizPhase === "votes";
       if (status.remainingTime <= 0) {
-        if (quizPhase !== "results") quizPhase = "timeup";
+        if (!showingResults) quizPhase = "timeup";
       } else {
-        if (quizPhase !== "results") quizPhase = "question";
+        if (!showingResults) quizPhase = "question";
       }
     }
 
@@ -857,7 +860,9 @@ function setupSocketHandlers() {
         if (showResultsBtnDisplay) {
           showResultsBtnDisplay.style.display = "none";
         }
-        quizPhase = "waiting";
+        // 最終ランキングの表示中（ended）は戻さない（Enterで順位を発表するため）。
+        // 開始前に戻すのは「開始画面に戻る」（resetToStart）の時
+        if (quizPhase !== "ended") quizPhase = "waiting";
 
         if (status.timerDuration !== undefined && countdownElement) {
           if (
