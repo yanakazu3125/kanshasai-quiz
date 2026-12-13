@@ -731,8 +731,9 @@ function setupSocketHandlers() {
     console.log("[quizEnded] finalRanking:", data.finalRanking);
     if (data.finalRanking && data.finalRanking.length > 0) {
       console.log("[quizEnded] ランキングを表示します");
-      renderRanking(data.finalRanking, data.rankingRevealCount ?? 5);
+      // 先に表示してから描画する（非表示のままだと高さが0になり、下位のロールの位置がずれる）
       rankingArea.style.display = "flex";
+      renderRanking(data.finalRanking, data.rankingRevealCount ?? 5);
     } else {
       console.log("[quizEnded] ランキングデータがありません（参加者がいない可能性があります）");
       // 参加者がいない場合でも、ランキングエリアを表示してメッセージを表示
@@ -997,6 +998,13 @@ const rankingRollList = document.getElementById("ranking-roll-list");
 const rankingHint = document.getElementById("ranking-hint");
 let rankingRevealQueue = []; // まだ発表していない上位の行（発表する順）
 let rankingRollAnimation = null; // 下位を流しているアニメーション（流れていなければ null）
+// 流れ始めてすぐのEnterでは飛ばさない（最終問題からの連打・押し間違いで下位が消えるのを防ぐ）
+const RANKING_SKIP_GUARD_MS = 3000;
+
+// 表示画面で起きたことを、サーバーの運用ログに残す
+function sendDisplayLog(event, detail = {}) {
+  if (socket) socket.emit("displayLog", { event, ...detail });
+}
 
 // 上位の1行（発表前は名前を「？？？」にして、データは行に持たせておく）
 function createTopRankRow(entry, rank) {
@@ -1040,12 +1048,24 @@ function revealTopRankRow(li) {
 // （下位が流れている間はロールを飛ばし、その後は上位を1人ずつ発表）
 function revealNextRank() {
   if (rankingRollAnimation) {
+    const elapsedMs = performance.now() - rankingRollAnimation.startedAt;
+    const progress = {
+      seconds: elapsedMs / 1000,
+      shown: rankingRollList.querySelectorAll("li.is-shown").length,
+      total: rankingRollList.children.length,
+    };
+    if (elapsedMs < RANKING_SKIP_GUARD_MS) {
+      sendDisplayLog("rollSkipIgnored", progress);
+      return true;
+    }
+    sendDisplayLog("rollSkipped", progress);
     endLowerRankRoll();
     return true;
   }
   const li = rankingRevealQueue.shift();
   if (!li) return false;
   revealTopRankRow(li);
+  sendDisplayLog("rankRevealed", { rank: li._entry.rank });
   // 発表した行が見える位置までスクロール（1位の時は一番上まで戻す）
   if (li === rankingList.firstElementChild) {
     rankingList.scrollTo({ top: 0, behavior: "smooth" });
@@ -1127,7 +1147,9 @@ function rollLowerRanks(entries) {
       timer = null;
       // 最後の1人を少し見せてから上位の枠へ
       endTimer = setTimeout(() => {
-        if (rankingRollAnimation === roll) endLowerRankRoll();
+        if (rankingRollAnimation !== roll) return;
+        sendDisplayLog("rollFinished", { total: items.length });
+        endLowerRankRoll();
       }, 1200);
       return;
     }
@@ -1143,6 +1165,7 @@ function rollLowerRanks(entries) {
   };
 
   const roll = {
+    startedAt: performance.now(),
     onfinish: null,
     cancel() {
       if (timer) clearInterval(timer);
@@ -1154,6 +1177,16 @@ function rollLowerRanks(entries) {
   rankingRollAnimation = roll;
   tick();
   timer = setInterval(tick, step);
+
+  // 最下位の行が枠の中に見えているかも記録する（見えていなければ表示の不具合）
+  const box = rankingRoll.getBoundingClientRect();
+  const lowest = items[items.length - 1].getBoundingClientRect();
+  sendDisplayLog("rollStarted", {
+    total: items.length,
+    from: entries[entries.length - 1].rank,
+    to: entries[0].rank,
+    visible: box.height > 0 && lowest.top < box.bottom && lowest.bottom > box.top,
+  });
 }
 
 //ランキングを描画する関数

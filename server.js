@@ -1035,6 +1035,55 @@ async function getRankingRevealCount(roomId) {
   }
 }
 
+// --- 運用ログ ---
+// 当日の流れを後から追うためのログ。Renderの Logs で「運用ログ」と検索すると、これだけを見られる
+function opLog(roomId, message) {
+  console.log(`[運用ログ] [${roomId}] ${message}`);
+}
+
+// 参加者が入力した名前で、ログの行が崩れないようにする
+function logName(name) {
+  return String(name || "匿名").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").slice(0, 50);
+}
+
+// 最終ランキングを全員分残す（次のクイズを始めると、データベースの正解数は消えるため）
+function logFinalRanking(roomId, ranking, revealCount) {
+  const topCount = Math.min(revealCount, ranking.length);
+  opLog(
+    roomId,
+    `クイズ終了: ランキング${ranking.length}人（1人ずつ発表${topCount}人 / 流れて表示${ranking.length - topCount}人）`
+  );
+  ranking.forEach((entry) => {
+    opLog(
+      roomId,
+      `最終順位 ${entry.rank}位 ${logName(entry.nickname)} ${entry.score}問正解 ${entry.totalAnswerTime}秒`
+    );
+  });
+}
+
+// 表示画面から届く出来事（決まった種類だけを記録する）
+const logNumber = (value) => Math.round((Number(value) || 0) * 10) / 10;
+const DISPLAY_LOG_MESSAGES = new Map([
+  [
+    "rollStarted",
+    (d) =>
+      `ロール開始: ${logNumber(d.from)}位〜${logNumber(d.to)}位の${logNumber(d.total)}人 / 最下位の行は${
+        d.visible ? "見えています" : "【要確認】画面の外です"
+      }`,
+  ],
+  ["rollFinished", (d) => `ロール終了: ${logNumber(d.total)}人を最後まで表示`],
+  [
+    "rollSkipped",
+    (d) =>
+      `Enterでロールを飛ばしました: 開始${logNumber(d.seconds)}秒後、${logNumber(d.total)}人中${logNumber(d.shown)}人まで表示`,
+  ],
+  [
+    "rollSkipIgnored",
+    (d) => `ロール開始直後のEnterを無視しました: 開始${logNumber(d.seconds)}秒後`,
+  ],
+  ["rankRevealed", (d) => `${logNumber(d.rank)}位を発表`],
+]);
+
 // --- ヘルパー関数: 単一ソケットに quizStatus を送信（ルーム対応） ---
 function sendQuizStatusToSocket(s) {
   const roomId = s.roomId || "default";
@@ -1130,6 +1179,8 @@ io.on("connection", async (socket) => {
     // セッション情報はSocket.IOから直接取得できないため、
     // 運用者は既にログイン済みで、roomIdが一致することを前提とする
     // 実際の認証はHTTPリクエストレベルで行われる
+    // 同じ接続から何度か届くので、最初の1回だけ記録する
+    if (!socket.isController) opLog(roomId, "[表示画面] 接続しました");
     socket.isController = true;
     console.log(`[${roomId}] Controller connected`, socket.id);
     // 問題をロードしてからステータスを送信
@@ -1137,8 +1188,16 @@ io.on("connection", async (socket) => {
     broadcastQuizStatus(roomId);
   });
 
+  // 表示画面で起きたこと（ランキングの進み具合など）を運用ログに残す
+  socket.on("displayLog", (data) => {
+    if (!socket.isController || !data) return;
+    const format = DISPLAY_LOG_MESSAGES.get(data.event);
+    if (format) opLog(roomId, `[表示画面] ${format(data)}`);
+  });
+
   socket.on("disconnect", async () => {
     const roomId = socket.roomId || "default";
+    if (socket.isController) opLog(roomId, "[表示画面] 接続が切れました");
     console.log(`[${roomId}] クライアントが切断しました:`, socket.id);
     const roomState = getRoomState(roomId);
     roomState.socketAnsweredFlags.delete(socket.id);
@@ -1331,6 +1390,7 @@ io.on("connection", async (socket) => {
             });
           }
           console.log(`[${roomId}] クイズを開始しました。最初の問題を送信。`);
+          opLog(roomId, `クイズ開始: 全${roomState.questions.length}問`);
           // タイマーは自動開始しない（コントローラーの startTimer コマンドで開始）
           roomState.currentRemainingTime = roomState.QUESTION_DURATION;
           roomState.isShowingResults = false;
@@ -1478,6 +1538,7 @@ io.on("connection", async (socket) => {
 
             const finalRankingData = await getFinalRanking(roomId);
             const rankingRevealCount = await getRankingRevealCount(roomId);
+            logFinalRanking(roomId, finalRankingData, rankingRevealCount);
 
             // ルーム内のソケットに終了メッセージを送信
             const roomForEnd = io.sockets.adapter.rooms.get(roomId);
@@ -1544,6 +1605,7 @@ io.on("connection", async (socket) => {
           const rankingRevealCount = await getRankingRevealCount(roomId);
 
           console.log(`[${roomId}] 主催者によってクイズが終了されました。`);
+          logFinalRanking(roomId, finalRankingData, rankingRevealCount);
 
           // ルーム内のソケットに終了メッセージを送信
           const roomForEndQuiz = io.sockets.adapter.rooms.get(roomId);
@@ -1603,6 +1665,11 @@ io.on("connection", async (socket) => {
           roomState.isShowingResults = true;
           roomState.answersOpen = false; // 結果表示で回答受付を締め切る
           broadcastQuestionResults(roomId);
+          const { totalVotes, optionVotes, correctOptionId } = roomState.currentQuestionResults;
+          opLog(
+            roomId,
+            `第${roomState.currentQuestionIndex + 1}問 結果表示: 回答${totalVotes}人 / 正解${optionVotes[correctOptionId] || 0}人`
+          );
           console.log(`[${roomId}] showResultsイベントをクライアントに送信しました。`);
         } else if (commandData.type === "resetQuizState") {
           if (!socket.isController) {
